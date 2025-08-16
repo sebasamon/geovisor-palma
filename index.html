@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Geovisor Palma – Mapa por Edad & Participación de Costos</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+  :root{ --bg:#0b1020; --card:#11172b; --accent:#20c997; --text:#eaf2ff; --muted:#9bb3d6; }
+  *{box-sizing:border-box}
+  html, body { height:100%; margin:0; background:var(--bg); font-family:'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--text); }
+  #app { height:100%; display:grid; grid-template-rows:44px 1fr; gap:6px; padding:6px; }
+  header{
+    display:flex; align-items:center; justify-content:space-between; gap:6px;
+    background:linear-gradient(90deg, rgba(32,201,151,.18), rgba(91,141,239,.18));
+    border:1px solid rgba(255,255,255,.08); border-radius:8px; padding:4px 8px;
+  }
+  .title{ display:flex; align-items:center; gap:6px; font-weight:800; font-size:12px; white-space:nowrap;}
+  .title .dot{ width:8px; height:8px; border-radius:50%; background:var(--accent); box-shadow:0 0 8px var(--accent); }
+  .controls{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  label.small { font-size:11px; color:var(--muted); margin-right:4px; }
+  select, input, button {
+    background:var(--card); color:var(--text); border:1px solid rgba(255,255,255,.1);
+    border-radius:6px; padding:2px 6px; outline:none; font-size:11px; height:22px; line-height:20px;
+  }
+  input#searchBox{ width:150px; }
+  button.primary{ background:var(--accent); border:none; color:#02140d; font-weight:700; }
+  #main { height:100%; display:grid; grid-template-rows: 28px 1fr; }
+  .tabs { display:flex; gap:6px; }
+  .tab { padding:4px 8px; border-radius:6px; background:var(--card); border:1px solid rgba(255,255,255,.08); cursor:pointer; color:var(--muted); font-size:11px; }
+  .tab.active { background:linear-gradient(180deg, rgba(32,201,151,.2), rgba(32,201,151,.08)); color:var(--text); border-color: rgba(32,201,151,.35); }
+  .view { display:none; height:100%; }
+  .view.active { display:block; }
+  #mapWrap{ position:relative; border-radius:8px; overflow:hidden; border:1px solid rgba(255,255,255,.08); height: 100%; }
+  #map { height:100%; }
+  .legend {
+    position:absolute; right:8px; bottom:8px; z-index:1000;
+    background:var(--card); color:var(--text); padding:6px 8px; border-radius:6px; border:1px solid rgba(255,255,255,.08);
+    box-shadow:0 8px 26px rgba(0,0,0,.25); font-size:10px; min-width: 140px;
+  }
+  .legend .row{ display:flex; align-items:center; gap:4px; margin:2px 0; }
+  .legend .sw{ width:10px; height:10px; border-radius:3px; border:1px solid rgba(0,0,0,.35); }
+  .legend .muted{ color:var(--muted); }
+  .leaflet-popup-content{ color:#111; }
+  .popup-tbl{ width:100%; border-collapse:collapse; font-size:11px; }
+  .popup-tbl td{ padding:2px 3px; border-bottom:1px solid #eee; }
+  .popup-tbl tr:last-child td{ border-bottom:none; }
+  /* Charts */
+  #chartsWrap { height:100%; display:grid; grid-template-columns: repeat(auto-fit,minmax(260px,1fr)); gap:10px; }
+  .card { background:var(--card); border:1px solid rgba(255,255,255,.08); border-radius:8px; padding:8px; }
+  .card h3 { margin:0 0 6px 0; font-size:12px; color:var(--text); }
+  .muted { color: var(--muted); font-size: 10px; }
+  canvas { width:100%; height:280px; }
+  .actions { display:flex; gap:8px; align-items:center; margin-bottom:6px; }
+  /* Rendimientos */
+  #rendWrap { height:100%; overflow:auto; }
+  table.kv { width:100%; border-collapse:collapse; font-size:11px; }
+  table.kv td, table.kv th { padding:6px 8px; border-bottom:1px solid rgba(255,255,255,.08); }
+  table.kv thead th { text-align:left; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title"><div class="dot"></div> Geovisor Palma <span style="margin-left:6px;color:var(--muted);">Mapa por Edad</span></div>
+    <div class="controls">
+      <label class="small" for="cultivarSelect">Cultivar:</label>
+      <select id="cultivarSelect" title="Cultivar">
+        <option value="E">E. guineensis</option>
+        <option value="O">OxG</option>
+      </select>
+      <label class="small" for="edadSelect">Edad (años):</label>
+      <select id="edadSelect" title="Edad">
+        <option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7+</option>
+      </select>
+      <label class="small" for="zoneFilter">Zona:</label>
+      <select id="zoneFilter" title="Zona (opcional)">
+        <option value="__all__">Todas</option>
+        <option>Central</option><option>Norte</option><option>Oriental</option><option>Suroccidental</option><option>Urabá</option>
+      </select>
+      <input id="searchBox" type="text" placeholder="Buscar municipio…"/>
+      <button id="searchBtn" class="primary">Buscar</button>
+      <button id="downloadBtn" class="primary">GeoJSON</button>
+    </div>
+  </header>
+
+  <div id="main">
+    <div class="tabs">
+      <div class="tab active" data-tab="mapa">Mapa</div>
+      <div class="tab" data-tab="costos">Participación costos de producción</div>
+      <div class="tab" data-tab="rend">Rendimientos</div>
+    </div>
+
+    <div id="mapa" class="view active">
+      <div id="mapWrap"><div id="map"></div>
+        <div class="legend">
+          <div><b id="legendTitle">Leyenda</b></div>
+          <div class="muted" id="legendSubtitle" style="margin-bottom:4px;"></div>
+          <div id="legendRows"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="costos" class="view">
+      <div id="chartsWrap">
+        <div class="card">
+          <h3>Participación – E. guineensis</h3>
+          <div class="actions">
+            <button class="primary" id="csvGuin">Exportar CSV</button>
+            <span class="muted">Incluye todos los rubros; etiqueta visible en los 7 principales</span>
+          </div>
+          <canvas id="chartGuin"></canvas>
+        </div>
+        <div class="card">
+          <h3>Participación – OxG</h3>
+          <div class="actions">
+            <button class="primary" id="csvOxg">Exportar CSV</button>
+            <span class="muted">Incluye todos los rubros; etiqueta visible en los 7 principales</span>
+          </div>
+          <canvas id="chartOxg"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div id="rend" class="view">
+      <div id="rendWrap" class="card">
+        <div class="actions" style="justify-content:space-between;">
+          <h3 style="margin:0;">Rendimientos (t/RFF) por edad y zona</h3>
+          <button class="primary" id="csvRend">Exportar CSV</button>
+        </div>
+        <div class="muted" style="margin:4px 0 6px;">Valores fijos del documento base.</div>
+        <table class="kv" id="tablaRend">
+          <thead>
+            <tr>
+              <th>Edad (años)</th>
+              <th colspan="3">Cultivares <i>E. guineensis</i></th>
+              <th colspan="4">Cultivares híbridos OxG</th>
+            </tr>
+            <tr>
+              <th></th>
+              <th>Central</th><th>Norte</th><th>Oriental</th>
+              <th>Central</th><th>Urabá</th><th>Oriental</th><th>Suroccidental</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><b>2</b></td><td>3</td><td>2</td><td>2</td><td>2</td><td>–</td><td>2</td><td>–</td></tr>
+            <tr><td><b>3</b></td><td>6</td><td>5</td><td>5</td><td>7</td><td>15</td><td>9</td><td>3</td></tr>
+            <tr><td><b>4</b></td><td>11</td><td>10</td><td>8</td><td>14</td><td>23</td><td>16</td><td>8</td></tr>
+            <tr><td><b>5</b></td><td>14</td><td>14</td><td>12</td><td>18</td><td>28</td><td>25</td><td>12</td></tr>
+            <tr><td><b>6</b></td><td>20</td><td>18</td><td>18</td><td>21</td><td>33</td><td>27</td><td>20</td></tr>
+            <tr><td><b>7+</b></td><td>26</td><td>21</td><td>24</td><td>30</td><td>36</td><td>30</td><td>28</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
+<script>
+// Tabs
+const tabs = document.querySelectorAll('.tab');
+tabs.forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+  t.classList.add('active');
+  document.getElementById(t.dataset.tab).classList.add('active');
+  if(t.dataset.tab === 'mapa'){ setTimeout(()=> map.invalidateSize(), 150); }
+}));
+
+// ---- Map by age ----
+const TABLE = {
+  E: {
+    '2': {Central:3, Norte:2, Oriental:2},
+    '3': {Central:6, Norte:5, Oriental:5},
+    '4': {Central:11, Norte:10, Oriental:8},
+    '5': {Central:14, Norte:14, Oriental:12},
+    '6': {Central:20, Norte:18, Oriental:18},
+    '7+': {Central:26, Norte:21, Oriental:24}
+  },
+  O: {
+    '2': {Central:2, 'Urabá':null, Oriental:2, Suroccidental:null},
+    '3': {Central:7, 'Urabá':15, Oriental:9, Suroccidental:3},
+    '4': {Central:14, 'Urabá':23, Oriental:16, Suroccidental:8},
+    '5': {Central:18, 'Urabá':28, Oriental:25, Suroccidental:12},
+    '6': {Central:21, 'Urabá':33, Oriental:27, Suroccidental:20},
+    '7+': {Central:30, 'Urabá':36, Oriental:30, Suroccidental:28}
+  }
+};
+
+const map = L.map('map').setView([4.5, -73.5], 5);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 18, attribution: '&copy; OpenStreetMap'}).addTo(map);
+
+const cultivarEl = document.getElementById('cultivarSelect');
+const edadEl = document.getElementById('edadSelect');
+const zoneFilterEl = document.getElementById('zoneFilter');
+
+function rampE(v){ if(v==null) return '#ccc'; return v>22?'#CB181D': v>14?'#FC926F': v>8?'#FCBBA1':'#FEE5D9'; }
+function rampO(v){ if(v==null) return '#ccc'; return v>30?'#238B45': v>20?'#74C476': v>10?'#BAE4B3':'#EDF8E9'; }
+
+let DATA = null;
+let layer = null;
+let featureIndex = {};
+
+function getValue(props){
+  const zone = props.Zona;
+  const c = cultivarEl.value; // 'E' or 'O'
+  const e = edadEl.value;
+  const table = TABLE[c][e] || {};
+  return table[zone] ?? null;
+}
+
+function computeBins(values, classes=4){
+  const vals = values.filter(v => v!=null).sort((a,b)=>a-b);
+  if(vals.length===0) return [0,1,2,3,4];
+  const min = vals[0], max = vals[vals.length-1];
+  const step = (max - min) / classes || 1;
+  return [min, min+step, min+2*step, min+3*step, max];
+}
+
+function updateLegend(bins){
+  const rows = document.getElementById('legendRows');
+  const title = document.getElementById('legendTitle');
+  const subtitle = document.getElementById('legendSubtitle');
+  const c = cultivarEl.value;
+  const e = edadEl.value;
+  title.textContent = (c==='E' ? 'E. guineensis' : 'OxG') + ' (t/RFF)';
+  subtitle.textContent = 'Edad: ' + e;
+  rows.innerHTML = '';
+  const colors = (c==='E') ? ['#FEE5D9','#FCBBA1','#FC926F','#CB181D'] : ['#EDF8E9','#BAE4B3','#74C476','#238B45'];
+  for(let i=0;i<4;i++){
+    const from = bins[i].toFixed(0);
+    const to = bins[i+1].toFixed(0);
+    const label = i===0 ? `≤ ${to}` : (i===3 ? `> ${from}` : `${from} – ${to}`);
+    rows.innerHTML += `<div class="row"><div class="sw" style="background:${colors[i]}"></div>${label}</div>`;
+  }
+}
+
+function styleFeature(f){
+  const val = getValue(f.properties);
+  const c = cultivarEl.value;
+  const color = (c==='E') ? rampE(val) : rampO(val);
+  const show = (zoneFilterEl.value==='__all__' || f.properties.Zona===zoneFilterEl.value);
+  return { fillColor: color, weight: show? 0.6 : 0.2, color: show? '#1b2a4a' : '#3338', fillOpacity: show? 0.9 : 0.15 };
+}
+
+function popupHtml(p){
+  const val = getValue(p);
+  return `<div>
+    <b>${p.nombre_mpi||'Municipio'}</b><br/>
+    <small>${p.nombre_dpt||''} · Zona: <b>${p.Zona||'-'}</b></small>
+    <hr style="margin:6px 0"/>
+    <table class="popup-tbl">
+      <tr><td>Cultivar</td><td style="text-align:right"><b>${cultivarEl.value==='E'?'E. guineensis':'OxG'}</b></td></tr>
+      <tr><td>Edad</td><td style="text-align:right"><b>${edadEl.value}</b></td></tr>
+      <tr><td>t/RFF</td><td style="text-align:right"><b>${val!=null? val : '–'}</b></td></tr>
+    </table>
+  </div>`;
+}
+
+function draw(){
+  if(!DATA) return;
+  const vals = DATA.features.map(ft => getValue(ft.properties)).filter(v => v!=null);
+  const bins = computeBins(vals, 4);
+  updateLegend(bins);
+
+  if(layer){ map.removeLayer(layer); }
+  featureIndex = {};
+  layer = L.geoJSON(DATA, {
+    style: styleFeature,
+    onEachFeature: (f, l) => {
+      l.bindPopup(() => popupHtml(f.properties));
+      const k = (f.properties.nombre_mpi||'').toLowerCase();
+      if(k) featureIndex[k] = l;
+      l.on('mouseover', ()=>{ l.setStyle({weight:1.2, color:'#0ff', fillOpacity:1}); l.bringToFront(); });
+      l.on('mouseout', ()=>{ l.setStyle(styleFeature(f)); });
+    }
+  }).addTo(map);
+
+  try{ map.fitBounds(layer.getBounds()); } catch(e){ /* ignore */ }
+}
+
+// ---- Participación costos de producción (todos los rubros; etiquetas solo top7; sin %) ----
+const COST_KEYS_G = ['Guin_Fertilización','Guin_Cosecha','Guin_Polinizacion','Guin_Operacion_riego','Guin_Costo_tierra','Guin_Manejo_enfermedades','Guin_Manejo_malezas','Guin_Transporte_planta','Guin_Establecimiento','Guin_Planeacion_supervision','Guin_Animales','Guin_Mantenimiento_activos','Guin_Otros','Guin_Asistencia_tecnica','Guin_Manejo_insectos','Guin_Podas'];
+const COST_KEYS_O = ['OxG_Fertilización','OxG_Cosecha','OxG_Costo_tierra','OxG_Planeacion_supervision','OxG_Manejo_enfermedades','OxG_Mantenimiento_activos','OxG_Manejo_malezas','OxG_Transporte_planta','OxG_Establecimiento','OxG_Operacion_riego','OxG_Animales','OxG_Otros','OxG_Asistencia_tecnica','OxG_Manejo_insectos','OxG_Podas'];
+
+let chartG=null, chartO=null, cacheP=null;
+function buildCostCharts(){
+  if(!DATA || !DATA.features.length) return;
+  const p = DATA.features[0].properties;
+  cacheP = p;
+
+  function build(keys, prefix, canvasId){
+    const labels = keys.map(k => k.replace(prefix+'_','').replaceAll('_',' '));
+    const values = keys.map(k => Number(p[k]));
+    const pairs = labels.map((lab,i)=>({lab, val: values[i], idx:i})).filter(x=>!isNaN(x.val));
+    const top7Idxs = pairs.slice().sort((a,b)=>b.val-a.val).slice(0,7).map(x=>x.idx);
+    const palette = ['#1f77b4','#ff7f0e','#2ca02c','#d62728','#9467bd','#17becf','#8c564b','#e377c2','#7f7f7f','#bcbd22','#aec7e8','#ffbb78','#98df8a','#ff9896','#c5b0d5','#c49c94'];
+
+    Chart.register(ChartDataLabels);
+    const cfg = {
+      type: 'pie',
+      data: { labels: pairs.map(x=>x.lab), datasets: [{ data: pairs.map(x=>x.val), backgroundColor: palette }]},
+      options: {
+        plugins: {
+          legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 }}},
+          datalabels: {
+            color: '#fff',
+            font: { size: 10, weight: '600' },
+            formatter: (value, ctx) => {
+              const i = ctx.dataIndex;
+              const originalIdx = pairs[i].idx;
+              return top7Idxs.includes(originalIdx) ? (typeof value==='number' ? value.toFixed(1) : value) : '';
+            }
+          }
+        }
+      }
+    };
+    const ctx = document.getElementById(canvasId).getContext('2d');
+    return new Chart(ctx, cfg);
+  }
+
+  chartG = build(COST_KEYS_G, 'Guin', 'chartGuin');
+  chartO = build(COST_KEYS_O, 'OxG', 'chartOxg');
+
+  // CSV buttons
+  document.getElementById('csvGuin').onclick = () => exportCSV('E_guineensis_costos.csv', COST_KEYS_G, 'Guin');
+  document.getElementById('csvOxg').onclick = () => exportCSV('OxG_costos.csv', COST_KEYS_O, 'OxG');
+}
+
+function exportCSV(filename, keys, prefix){
+  const p = cacheP || (DATA.features[0] && DATA.features[0].properties) || {};
+  const rows = [['Rubro','Valor']];
+  keys.forEach(k => {
+    const label = k.replace(prefix+'_','').replaceAll('_',' ');
+    const val = (p[k]!==undefined && p[k]!==null) ? Number(p[k]) : '';
+    rows.push([label, (val==='' or (isNaN(val) ? '' : val))]);
+  });
+  const csv = rows.map(r => r.map(x => (typeof x==='string' && x.includes(',')) ? `"${x}"` : x).join(',')).join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---- Rendimientos CSV ----
+document.getElementById('csvRend').onclick = () => {
+  const rows = [['Edad','E_Central','E_Norte','E_Oriental','OxG_Central','OxG_Uraba','OxG_Oriental','OxG_Suroccidental']];
+  const tbody = document.querySelector('#tablaRend tbody');
+  tbody.querySelectorAll('tr').forEach(tr => {
+    const tds = tr.querySelectorAll('td');
+    const edad = tds[0].innerText.replace(/\*/g,'').trim();
+    const vals = Array.from(tds).slice(1).map(td => td.innerText.replace('–','').trim());
+    rows.push([edad, *vals]);
+  });
+  const csv = rows.map(r => r.join(',')).join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'rendimientos_por_edad.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+fetch('Municipios_Palmeros_Zonas_v3.geojson').then(r=>r.json()).then(data=>{
+  DATA = data;
+  draw();
+  buildCostCharts();
+});
+
+document.getElementById('cultivarSelect').addEventListener('change', draw);
+document.getElementById('edadSelect').addEventListener('change', draw);
+document.getElementById('zoneFilter').addEventListener('change', draw);
+
+document.getElementById('searchBtn').addEventListener('click', ()=>{
+  const q = document.getElementById('searchBox').value.trim().toLowerCase();
+  if(!q) return;
+  let l = featureIndex[q];
+  if(!l){
+    const k = Object.keys(featureIndex).find(k=>k.includes(q));
+    if(k) l = featureIndex[k];
+  }
+  if(l){ map.fitBounds(l.getBounds().pad(0.5)); l.openPopup(); } else alert('Municipio no encontrado');
+});
+document.getElementById('downloadBtn').addEventListener('click', ()=>{
+  window.location.href = 'Municipios_Palmeros_Zonas_v3.geojson';
+});
+</script>
+</body>
+</html>
